@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Fruit Catcher — School Edition</title>
+<style>
+  :root{
+    --bg:#f7fbf7; --panel:#ffffffcc; --primary:#2e7d32; --danger:#ff4757;
+    --card-radius:14px;
+  }
+  html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,Arial,sans-serif;background:var(--bg);-webkit-font-smoothing:antialiased}
+  .wrap{max-width:980px;margin:18px auto;padding:12px}
+  header{display:flex;align-items:center;gap:12px}
+  .logo{width:56px;height:56px;border-radius:12px;background:linear-gradient(135deg,#ffd166,#ff9a9e);display:flex;align-items:center;justify-content:center;font-weight:800}
+  h1{font-size:20px;margin:0}
+  p.lead{margin:6px 0 14px;color:#38534a}
+
+  /* game stage */
+  .stage {
+    position:relative;
+    width:100%;
+    aspect-ratio: 16/9;
+    border-radius:16px;
+    overflow:hidden;
+    box-shadow:0 12px 30px rgba(10,30,10,0.08);
+    background: url('https://images.unsplash.com/photo-1523050854058-8df90110c9f1?auto=format&fit=crop&w=1600&q=70') center/cover;
+  }
+  /* semi overlay to make UI readable */
+  .overlay { position:absolute; inset:0; background: linear-gradient(180deg, rgba(255,255,255,0.18), rgba(255,255,255,0)); pointer-events:none; }
+
+  /* HUD */
+  .hud {
+    position:absolute; top:12px; left:12px; right:12px; display:flex; justify-content:space-between; align-items:center; gap:12px; pointer-events:auto;
+  }
+  .score-box{background:var(--panel);padding:8px 12px;border-radius:12px;font-weight:800;color:#143; box-shadow:0 6px 18px rgba(0,0,0,0.08)}
+  .controls{display:flex;gap:8px;align-items:center}
+  .btn{background:linear-gradient(90deg,#00b894,#55efc4);border:0;padding:8px 12px;border-radius:10px;font-weight:800;color:white;cursor:pointer}
+  .btn.secondary{background:linear-gradient(90deg,#ff7675,#fd79a8)}
+
+  /* basket */
+  .basket {
+    position:absolute; left:50%; transform:translateX(-50%); bottom:18px;
+    width:120px;height:72px;border-radius:18px;background:linear-gradient(180deg,#8d6e63,#5d4037);display:flex;align-items:center;justify-content:center;color:white;font-weight:900;box-shadow:0 10px 30px rgba(0,0,0,0.25);
+  }
+  .basket .rim{position:absolute;top:-18px;width:140px;height:30px;border-radius:8px;background:#5d4037}
+
+  /* on-screen touch buttons */
+  .touch-zone{
+    position:absolute; inset:auto 0 0 0; height:45%; display:flex;pointer-events:auto;
+  }
+  .left-zone, .right-zone{flex:1; display:flex; align-items:flex-end; justify-content:center; padding-bottom:24px}
+  .touch-btn{width:84px;height:84px;border-radius:20px;background:#ffffffc8;display:flex;align-items:center;justify-content:center;font-size:26px;box-shadow:0 8px 20px rgba(0,0,0,0.12);user-select:none}
+  .touch-hint{font-size:12px;color:#123;margin-top:8px;text-align:center}
+
+  /* falling items (canvas will render) */
+  canvas{display:block;width:100%;height:100%}
+
+  /* footer / instructions */
+  .panel{
+    margin-top:12px;background:white;padding:12px;border-radius:12px;box-shadow:0 10px 30px rgba(10,30,10,0.06);
+  }
+
+  /* responsive tweaks */
+  @media (max-width:520px){
+    .basket{width:96px;height:58px}
+    .touch-btn{width:68px;height:68px}
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="logo">Y6</div>
+      <div>
+        <h1>Fruit Catcher — School Edition</h1>
+        <p class="lead">Tap left/right to move the basket. Catch fruit for +1, avoid junk food (–1). Music ON. Great for Year 3!</p>
+      </div>
+    </header>
+
+    <div class="stage" id="stage" role="application" aria-label="Fruit catcher game">
+      <div class="overlay"></div>
+
+      <!-- HUD -->
+      <div class="hud">
+        <div class="score-box" id="scoreBox">Score: 0</div>
+        <div class="controls">
+          <button id="soundToggle" class="btn">🔊 Music</button>
+          <button id="pauseBtn" class="btn secondary">⏸ Pause</button>
+          <button id="restartBtn" class="btn">↺ Restart</button>
+        </div>
+      </div>
+
+      <!-- canvas will draw fruits -->
+      <canvas id="gameCanvas"></canvas>
+
+      <!-- basket -->
+      <div class="basket" id="basket" aria-hidden="true">
+        <div class="rim"></div>
+        🧺
+      </div>
+
+      <!-- touch zones -->
+      <div class="touch-zone" id="touchZone">
+        <div class="left-zone"><div class="touch-btn" id="leftBtn">◀</div></div>
+        <div class="right-zone"><div class="touch-btn" id="rightBtn">▶</div></div>
+      </div>
+    </div>
+
+    <div class="panel" style="display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <div>
+        <strong>How to play</strong>
+        <div class="touch-hint">Tap LEFT or RIGHT or use the on-screen buttons. Catch fruits — avoid junk food!</div>
+      </div>
+      <div style="text-align:right">
+        <div id="message" style="font-weight:800;color:#2b7"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* Fruit Catcher — School Edition
+   Touch controls, WebAudio music + SFX, canvas animation
+   No external audio files — uses WebAudio synth for sounds.
+*/
+
+// Basic config
+const config = {
+  spawnInterval: 900,        // ms between new items
+  fallSpeedMin: 80,          // px/sec
+  fallSpeedMax: 180,
+  fruitChance: 0.75,         // probability of fruit vs junk
+  canvasFPS: 60,
+  basketWidth: 120,
+  basketHeight: 72,
+  maxItems: 14
+};
+
+// DOM
+const canvas = document.getElementById('gameCanvas');
+const stage = document.getElementById('stage');
+const basketEl = document.getElementById('basket');
+const scoreBox = document.getElementById('scoreBox');
+const leftBtn = document.getElementById('leftBtn');
+const rightBtn = document.getElementById('rightBtn');
+const soundToggle = document.getElementById('soundToggle');
+const pauseBtn = document.getElementById('pauseBtn');
+const restartBtn = document.getElementById('restartBtn');
+const messageEl = document.getElementById('message');
+
+let ctx, W, H, scale;
+
+// Game state
+let items = []; // falling items
+let lastSpawn = 0;
+let lastFrame = 0;
+let running = true;
+let score = 0;
+let basketX = 0; // center x in canvas coords
+let musicOn = true;
+let gamePaused = false;
+
+// WebAudio simple music + sfx
+let audioCtx = null;
+function initAudio(){
+  if(audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  // create a simple looping background melody using oscillator + gain + scheduled notes
+  const masterGain = audioCtx.createGain();
+  masterGain.gain.value = 0.06;
+  masterGain.connect(audioCtx.destination);
+  let pattern = [0,2,4,5,7,9]; // scale degrees
+  let beat = 0;
+  function playNote(time){
+    if(!musicOn) return;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'sine';
+    const freq = 220 * Math.pow(2, pattern[beat % pattern.length] / 12);
+    osc.frequency.value = freq;
+    g.gain.value = 0.02;
+    osc.connect(g); g.connect(masterGain);
+    osc.start(time);
+    osc.stop(time + 0.18);
+    beat++;
+    // schedule next
+    setTimeout(()=> {
+      if (!musicOn) return;
+      playNote(audioCtx.currentTime + 0.18);
+    }, 220);
+  }
+  // kick it off
+  playNote(audioCtx.currentTime);
+}
+
+// sfx helper
+function playBlip(type){
+  if(!audioCtx) initAudio();
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type === 'good' ? 'sine' : 'square';
+  o.frequency.value = type === 'good' ? 880 : 220;
+  g.gain.value = 0.08;
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start();
+  setTimeout(()=> o.stop(), 140);
+}
+
+// Responsive canvas sizing
+function resize(){
+  const rect = stage.getBoundingClientRect();
+  W = Math.floor(rect.width);
+  H = Math.floor(rect.height);
+  canvas.width = W * devicePixelRatio;
+  canvas.height = H * devicePixelRatio;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  scale = devicePixelRatio;
+  ctx = canvas.getContext('2d');
+  ctx.setTransform(scale,0,0,scale,0,0);
+  // place basket centered
+  basketX = W / 2;
+  updateBasketDom();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// helper: get random int range
+function rand(min,max){ return Math.random()*(max-min)+min; }
+
+// Items: fruit or junk
+const fruitList = ['🍎','🍌','🍇','🍊','🥝','🍐'];
+const junkList = ['🍩','🍔','🍟','🍫'];
+
+// spawn item
+function spawnItem(){
+  if(items.length >= config.maxItems) return;
+  const isFruit = Math.random() < config.fruitChance;
+  const emoji = isFruit ? fruitList[Math.floor(Math.random()*fruitList.length)] : junkList[Math.floor(Math.random()*junkList.length)];
+  const x = rand(40, W-40);
+  const speed = rand(config.fallSpeedMin, config.fallSpeedMax); // px/sec
+  items.push({x, y: -40, speed, emoji, isFruit});
+}
+
+// main loop
+function frame(t){
+  if(!running) return;
+  if(!lastFrame) lastFrame = t;
+  const dtms = t - lastFrame;
+  const dt = dtms / 1000;
+  lastFrame = t;
+
+  if(!gamePaused){
+    // spawn
+    lastSpawn += dtms;
+    if(lastSpawn >= config.spawnInterval){
+      spawnItem();
+      lastSpawn = 0;
+    }
+    // update positions
+    items.forEach(it => it.y += it.speed * dt);
+    // collision check with basket
+    const bx = basketX;
+    const by = H - 30; // basket top area
+    const bw = config.basketWidth * (W/960); // scale basket width a bit with screen
+    items = items.filter(it => {
+      const collided = (it.y >= (H - 80)) && Math.abs(it.x - bx) < bw/1.6;
+      if(collided){
+        if(it.isFruit){ score += 1; playBlip('good'); }
+        else { score = Math.max(0, score - 1); playBlip('bad'); }
+        updateHud();
+        return false; // remove item
+      }
+      // remove if off screen
+      return it.y < H + 60;
+    });
+  }
+
+  // draw
+  ctx.clearRect(0,0,W,H);
+  // optionally draw slight shadow floor
+  ctx.fillStyle = 'rgba(0,0,0,0.06)';
+  ctx.fillRect(0, H-18, W, 18);
+
+  // draw items (as emoji)
+  ctx.font = Math.max(28, W/18) + 'px serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  items.forEach(it => {
+    ctx.fillText(it.emoji, it.x, it.y);
+  });
+
+  // basket drawn in DOM; but draw a subtle highlight where it is
+  ctx.beginPath();
+  ctx.ellipse(basketX, H-40, 60, 10, 0, 0, Math.PI*2);
+  ctx.fillStyle = 'rgba(0,0,0,0.08)';
+  ctx.fill();
+
+  // next animation
+  requestAnimationFrame(frame);
+}
+
+// update basket DOM position
+function updateBasketDom(){
+  // clamp
+  const min = 40;
+  const max = W - 40;
+  basketX = Math.max(min, Math.min(max, basketX));
+  const percent = (basketX / W) * 100;
+  basketEl.style.left = percent + '%';
+  basketEl.style.transform = 'translateX(-50%)';
+}
+
+// HUD update
+function updateHud(){
+  scoreBox.textContent = 'Score: ' + score;
+  if(score >= 10) {
+    messageEl.textContent = 'Great job! You are a Snack Star 🎉';
+  } else {
+    messageEl.textContent = '';
+  }
+}
+
+// touch controls
+function moveLeft(){
+  basketX -= Math.max(36, W * 0.12);
+  updateBasketDom();
+}
+function moveRight(){
+  basketX += Math.max(36, W * 0.12);
+  updateBasketDom();
+}
+
+// attach touch buttons
+leftBtn.addEventListener('touchstart', (e)=>{ e.preventDefault(); moveLeft(); });
+rightBtn.addEventListener('touchstart', (e)=>{ e.preventDefault(); moveRight(); });
+
+// also allow taps on left/right half of stage
+stage.addEventListener('touchstart', (e)=>{
+  const t = e.touches[0];
+  const rect = stage.getBoundingClientRect();
+  if(t.clientX - rect.left < rect.width/2) moveLeft(); else moveRight();
+  // resume audio if needed
+  if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+});
+
+// desktop click support (optional)
+stage.addEventListener('click', (e)=>{
+  const rect = stage.getBoundingClientRect();
+  if(e.clientX - rect.left < rect.width/2) moveLeft(); else moveRight();
+});
+
+// music toggle
+soundToggle.addEventListener('click', ()=>{
+  musicOn = !musicOn;
+  soundToggle.textContent = musicOn ? '🔊 Music' : '🔇 Music';
+  if(musicOn) initAudio();
+});
+initAudio(); // start audio (AudioContext may be suspended until user interaction on some browsers)
+
+// pause / restart
+pauseBtn.addEventListener('click', ()=>{
+  gamePaused = !gamePaused;
+  pauseBtn.textContent = gamePaused ? '▶ Resume' : '⏸ Pause';
+});
+restartBtn.addEventListener('click', ()=>{
+  score = 0; items = []; updateHud();
+});
+
+// keyboard arrows for desktop convenience
+window.addEventListener('keydown', (e)=>{ if(e.key === 'ArrowLeft') moveLeft(); if(e.key === 'ArrowRight') moveRight(); if(e.key === ' '){ e.preventDefault(); /* toggle pause */ gamePaused = !gamePaused; pauseBtn.textContent = gamePaused ? '▶ Resume' : '⏸ Pause'; } });
+
+// start loop
+updateHud();
+requestAnimationFrame(frame);
+
+</script>
+</body>
+</html>
